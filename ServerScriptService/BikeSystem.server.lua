@@ -1,5 +1,5 @@
 -- BikeSystem.server.lua
--- Server-side bike mounting and physics (ExciteBike style)
+-- Server-side bike physics with natural mud drag
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -25,20 +25,24 @@ BikeInputEvent.Parent = BikeEvents
 local PlayerBikes = {}
 local BikeStates = {}
 
--- Bike physics config (tuned for natural feel)
+-- Bike physics config (SLOWER SPEEDS)
 local BIKE_CONFIG = {
-	MaxSpeed = 70,
-	BoostMaxSpeed = 95,
-	Acceleration = 35,
-	Deceleration = 12,
-	BrakeForce = 50,
-	TurnSpeed = 2.2,
-	-- Jump physics (reduced for natural feel)
-	BaseJumpMultiplier = 0.6, -- Multiplier applied to ramp's jump force
-	MaxJumpVelocity = 25, -- Cap on vertical velocity
-	Gravity = 60, -- Gravity for falling
-	-- Mud slowdown
-	MudSlowdown = 0.5, -- Speed multiplier when in mud
+	MaxSpeed = 50,           -- Reduced from 70
+	BoostMaxSpeed = 70,      -- Reduced from 95
+	Acceleration = 28,       -- Slightly slower acceleration
+	Deceleration = 10,
+	BrakeForce = 45,
+	TurnSpeed = 2.0,
+
+	-- Jump physics (natural feel)
+	BaseJumpMultiplier = 0.7,
+	MaxJumpVelocity = 20,
+	Gravity = 50,
+
+	-- Mud physics (natural drag)
+	MudMaxSpeed = 20,        -- Very slow in mud
+	MudDrag = 35,            -- Strong drag force
+	MudAcceleration = 12,    -- Hard to accelerate in mud
 }
 
 -- Create bike model
@@ -169,20 +173,12 @@ local function setupBike()
 				bikeState.isInMud = false
 			end
 
-			-- Check if on boost pad
-			if hitPart:GetAttribute("IsBoost") then
-				local boostAmount = hitPart:GetAttribute("BoostAmount") or 20
-				bikeState.currentSpeed = math.min(bikeState.currentSpeed + boostAmount * 0.1, BIKE_CONFIG.BoostMaxSpeed)
-			end
-
-			-- Check if on ramp and moving fast enough
+			-- Check if on ramp
 			if hitPart:GetAttribute("IsRamp") then
-				local rampJumpForce = hitPart:GetAttribute("JumpForce") or 20
+				local rampJumpForce = hitPart:GetAttribute("JumpForce") or 15
 				local speedRatio = bikeState.currentSpeed / BIKE_CONFIG.MaxSpeed
 
-				-- Only jump if going fast enough and not already jumping
-				if speedRatio > 0.25 and bikeState.isGrounded and not bikeState.justLaunchedFromRamp then
-					-- Calculate jump velocity based on speed and ramp force
+				if speedRatio > 0.2 and bikeState.isGrounded and not bikeState.justLaunchedFromRamp then
 					local jumpVel = rampJumpForce * speedRatio * BIKE_CONFIG.BaseJumpMultiplier
 					jumpVel = math.min(jumpVel, BIKE_CONFIG.MaxJumpVelocity)
 					bikeState.verticalVelocity = jumpVel
@@ -193,7 +189,12 @@ local function setupBike()
 				bikeState.justLaunchedFromRamp = false
 			end
 
-			-- Grounded
+			-- Check if hit wall (stop completely)
+			if hitPart:GetAttribute("IsWall") then
+				bikeState.currentSpeed = 0
+			end
+
+			-- Grounded check
 			if bikeState.verticalVelocity <= 0 then
 				bikeState.isGrounded = true
 				bikeState.verticalVelocity = 0
@@ -201,11 +202,31 @@ local function setupBike()
 
 			return true
 		else
-			-- In the air
 			bikeState.isGrounded = false
 			bikeState.isInMud = false
 			return false
 		end
+	end
+
+	-- Check for wall collision (front raycast)
+	local function checkWallAhead()
+		local forwardX = -math.sin(bikeState.currentYRotation)
+		local forwardZ = -math.cos(bikeState.currentYRotation)
+		local forwardDir = Vector3.new(forwardX, 0, forwardZ)
+
+		local rayOrigin = body.Position
+		local rayDirection = forwardDir * 4 -- Check 4 studs ahead
+
+		local rayParams = RaycastParams.new()
+		rayParams.FilterDescendantsInstances = {bike}
+		rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+		local result = workspace:Raycast(rayOrigin, rayDirection, rayParams)
+
+		if result and result.Instance:GetAttribute("IsWall") then
+			return true
+		end
+		return false
 	end
 
 	-- Mounting
@@ -263,42 +284,50 @@ local function setupBike()
 
 		local dt = 0.016
 
-		-- Check ground state
+		-- Check ground and walls
 		checkGround()
+		local wallAhead = checkWallAhead()
 
-		-- Determine effective max speed
-		local maxSpeed = isBoosting and BIKE_CONFIG.BoostMaxSpeed or BIKE_CONFIG.MaxSpeed
+		-- If wall ahead, stop
+		if wallAhead and state.currentSpeed > 0 then
+			state.currentSpeed = math.max(state.currentSpeed - 100 * dt, 0)
+		end
 
-		-- Apply mud slowdown
+		-- Determine physics based on terrain
+		local maxSpeed, accel, drag
+
 		if state.isInMud then
-			maxSpeed = maxSpeed * BIKE_CONFIG.MudSlowdown
+			-- MUD: Heavy drag, low max speed, hard to accelerate
+			maxSpeed = BIKE_CONFIG.MudMaxSpeed
+			accel = BIKE_CONFIG.MudAcceleration
+			drag = BIKE_CONFIG.MudDrag
+		else
+			-- NORMAL: Regular physics
+			maxSpeed = isBoosting and BIKE_CONFIG.BoostMaxSpeed or BIKE_CONFIG.MaxSpeed
+			accel = isBoosting and BIKE_CONFIG.Acceleration * 1.3 or BIKE_CONFIG.Acceleration
+			drag = BIKE_CONFIG.Deceleration
 		end
 
 		-- Handle acceleration/braking
-		if isAccelerating then
-			local accel = isBoosting and BIKE_CONFIG.Acceleration * 1.4 or BIKE_CONFIG.Acceleration
-			-- Slower acceleration in mud
-			if state.isInMud then
-				accel = accel * 0.5
-			end
+		if isAccelerating and not wallAhead then
 			state.currentSpeed = math.min(state.currentSpeed + accel * dt, maxSpeed)
 		elseif isBraking then
 			state.currentSpeed = math.max(state.currentSpeed - BIKE_CONFIG.BrakeForce * dt, 0)
 		else
-			-- Natural deceleration (faster in mud)
-			local decel = state.isInMud and BIKE_CONFIG.Deceleration * 2 or BIKE_CONFIG.Deceleration
-			state.currentSpeed = math.max(state.currentSpeed - decel * dt, 0)
+			-- Natural deceleration / mud drag
+			state.currentSpeed = math.max(state.currentSpeed - drag * dt, 0)
 		end
 
-		-- Clamp speed if in mud
-		if state.isInMud and state.currentSpeed > maxSpeed then
-			state.currentSpeed = math.max(state.currentSpeed - BIKE_CONFIG.BrakeForce * dt, maxSpeed)
+		-- Apply extra mud drag when above mud max speed
+		if state.isInMud and state.currentSpeed > BIKE_CONFIG.MudMaxSpeed then
+			local extraDrag = (state.currentSpeed - BIKE_CONFIG.MudMaxSpeed) * 0.1
+			state.currentSpeed = state.currentSpeed - extraDrag
 		end
 
 		-- Steering (only when moving)
-		if state.currentSpeed > 3 then
+		if state.currentSpeed > 2 then
 			local turnAmount = steer * BIKE_CONFIG.TurnSpeed * dt
-			local speedFactor = 1 - (state.currentSpeed / BIKE_CONFIG.BoostMaxSpeed) * 0.3
+			local speedFactor = 1 - (state.currentSpeed / BIKE_CONFIG.BoostMaxSpeed) * 0.25
 			state.currentYRotation = state.currentYRotation - (turnAmount * speedFactor)
 		end
 
