@@ -25,63 +25,41 @@ local function createTrack()
 		ground.Parent = track
 	end
 
-	-- Track boundary walls (visible barriers on both sides)
+	-- COMPLETE BOUNDARY - All 4 sides
+	-- Left and Right walls
 	for _, side in ipairs({-1, 1}) do
-		-- Main barrier wall
-		local wall = Instance.new("Part")
-		wall.Name = "BoundaryWall"
-		wall.Size = Vector3.new(TrackConfig.TrackLength, 6, 3)
-		wall.Position = Vector3.new(TrackConfig.TrackLength/2, 3, side * (TrackConfig.TrackWidth/2 + 1.5))
-		wall.Color = Color3.fromRGB(80, 80, 90)
-		wall.Material = Enum.Material.Concrete
-		wall.Anchored = true
-		wall.CanCollide = true
-		wall.Parent = track
-
-		-- Yellow/black warning stripe on top
-		local stripe = Instance.new("Part")
-		stripe.Name = "WarningStripe"
-		stripe.Size = Vector3.new(TrackConfig.TrackLength, 0.5, 3.2)
-		stripe.Position = Vector3.new(TrackConfig.TrackLength/2, 6.25, side * (TrackConfig.TrackWidth/2 + 1.5))
-		stripe.Color = Color3.fromRGB(255, 200, 0)
-		stripe.Material = Enum.Material.Neon
-		stripe.Anchored = true
-		stripe.CanCollide = false
-		stripe.Parent = track
-
-		-- Inner edge line (white line marking track edge)
-		local edgeLine = Instance.new("Part")
-		edgeLine.Name = "EdgeLine"
-		edgeLine.Size = Vector3.new(TrackConfig.TrackLength, 0.1, 0.5)
-		edgeLine.Position = Vector3.new(TrackConfig.TrackLength/2, 0.05, side * (TrackConfig.TrackWidth/2 - 0.5))
-		edgeLine.Color = Color3.fromRGB(255, 255, 255)
-		edgeLine.Material = Enum.Material.Neon
-		edgeLine.Anchored = true
-		edgeLine.CanCollide = false
-		edgeLine.Parent = track
+		local sideWall = Instance.new("Part")
+		sideWall.Name = "SideWall"
+		sideWall.Size = Vector3.new(TrackConfig.TrackLength + 100, 10, 3)
+		sideWall.Position = Vector3.new(TrackConfig.TrackLength/2, 5, side * (TrackConfig.TrackWidth/2 + 1.5))
+		sideWall.Color = Color3.fromRGB(120, 60, 60)
+		sideWall.Material = Enum.Material.Brick
+		sideWall.Anchored = true
+		sideWall.CanCollide = true
+		sideWall.Parent = track
 	end
 
-	-- End wall (prevents going past finish)
-	local endWall = Instance.new("Part")
-	endWall.Name = "EndWall"
-	endWall.Size = Vector3.new(5, 10, TrackConfig.TrackWidth + 10)
-	endWall.Position = Vector3.new(TrackConfig.TrackLength + 50, 5, 0)
-	endWall.Color = Color3.fromRGB(100, 100, 110)
-	endWall.Material = Enum.Material.Concrete
-	endWall.Anchored = true
-	endWall.CanCollide = true
-	endWall.Parent = track
+	-- Back wall (behind start)
+	local backWall = Instance.new("Part")
+	backWall.Name = "BackWall"
+	backWall.Size = Vector3.new(3, 10, TrackConfig.TrackWidth + 10)
+	backWall.Position = Vector3.new(-10, 5, 0)
+	backWall.Color = Color3.fromRGB(120, 60, 60)
+	backWall.Material = Enum.Material.Brick
+	backWall.Anchored = true
+	backWall.CanCollide = true
+	backWall.Parent = track
 
-	-- Start wall (prevents going backwards off track)
-	local startWall = Instance.new("Part")
-	startWall.Name = "StartWall"
-	startWall.Size = Vector3.new(5, 10, TrackConfig.TrackWidth + 10)
-	startWall.Position = Vector3.new(-20, 5, 0)
-	startWall.Color = Color3.fromRGB(100, 100, 110)
-	startWall.Material = Enum.Material.Concrete
-	startWall.Anchored = true
-	startWall.CanCollide = true
-	startWall.Parent = track
+	-- Front wall (after finish)
+	local frontWall = Instance.new("Part")
+	frontWall.Name = "FrontWall"
+	frontWall.Size = Vector3.new(3, 10, TrackConfig.TrackWidth + 10)
+	frontWall.Position = Vector3.new(TrackConfig.TrackLength + 10, 5, 0)
+	frontWall.Color = Color3.fromRGB(120, 60, 60)
+	frontWall.Material = Enum.Material.Brick
+	frontWall.Anchored = true
+	frontWall.CanCollide = true
+	frontWall.Parent = track
 
 	-- Start/Finish
 	local startLine = Instance.new("Part")
@@ -107,152 +85,100 @@ local function createTrack()
 end
 
 --==================================
--- RAMP - Smooth rideable incline aligned with track direction (+X)
--- Bike travels in +X direction, ramp tilts around Z axis
+-- RAMP - No collision, bike smoothly rides over via code
 --==================================
 local function createRamp(position, rampSize)
 	local rampModel = Instance.new("Model")
 	rampModel.Name = "Ramp"
 
-	-- Ramp sizes like ExciteBike
 	local sizes = {
-		small = {length = 20, height = 4, width = 10},
-		medium = {length = 30, height = 6, width = 10},
-		large = {length = 42, height = 10, width = 11},
+		small = {length = 30, height = 5, width = 10},
+		medium = {length = 45, height = 8, width = 10},
+		large = {length = 60, height = 12, width = 11},
 	}
 
 	local config = sizes[rampSize] or sizes.medium
+	local angle = math.atan2(config.height, config.length)
+	local slopeLen = math.sqrt(config.length^2 + config.height^2)
 
-	-- Calculate the angle and slope length
-	local angle = math.atan(config.height / config.length)
-	local slopeLength = math.sqrt(config.length^2 + config.height^2)
-
-	-- MAIN RAMP SURFACE - tilted around Z axis so bike rides UP in +X direction
-	local rampSurface = Instance.new("Part")
-	rampSurface.Name = "RampSurface"
-	rampSurface.Size = Vector3.new(slopeLength, 1, config.width)
-	rampSurface.Color = Color3.fromRGB(50, 200, 50) -- Bright green
-	rampSurface.Material = Enum.Material.SmoothPlastic
-	rampSurface.Anchored = true
-	rampSurface.CanCollide = true
-	-- Tilt around Z axis: +X goes UP, -X stays low (bike rides up toward +X)
-	rampSurface.CFrame = CFrame.new(
+	-- UP RAMP - NO COLLISION, raycast only
+	local rampPart = Instance.new("Part")
+	rampPart.Name = "RampSurface"
+	rampPart.Size = Vector3.new(slopeLen, 0.5, config.width)
+	rampPart.Color = Color3.fromRGB(50, 200, 50)
+	rampPart.Material = Enum.Material.SmoothPlastic
+	rampPart.Anchored = true
+	rampPart.CanCollide = false
+	rampPart.CFrame = CFrame.new(
 		position.X + config.length/2,
-		position.Y + config.height/2 + 0.5,
+		position.Y + config.height/2,
 		position.Z
 	) * CFrame.Angles(0, 0, angle)
-	rampSurface.Parent = rampModel
+	rampPart.Parent = rampModel
 
-	-- Flat top platform (launch point)
+	-- TOP PLATFORM - NO COLLISION
 	local topPlatform = Instance.new("Part")
 	topPlatform.Name = "TopPlatform"
-	topPlatform.Size = Vector3.new(6, 1, config.width)
+	topPlatform.Size = Vector3.new(8, 0.5, config.width)
 	topPlatform.Color = Color3.fromRGB(60, 220, 60)
 	topPlatform.Material = Enum.Material.SmoothPlastic
 	topPlatform.Anchored = true
-	topPlatform.CanCollide = true
+	topPlatform.CanCollide = false
 	topPlatform.Position = Vector3.new(
-		position.X + config.length + 3,
-		position.Y + config.height + 0.5,
+		position.X + config.length + 4,
+		position.Y + config.height,
 		position.Z
 	)
 	topPlatform.Parent = rampModel
 
-	-- Back slope (down ramp) - slopes DOWN in +X direction
-	local backSlopeRatio = 0.7
-	local backLength = config.length * backSlopeRatio
-	local backHeight = config.height
-	local backAngle = math.atan(backHeight / backLength)
-	local backSlopeLength = math.sqrt(backLength^2 + backHeight^2)
+	-- DOWN RAMP - NO COLLISION
+	local backLen = config.length * 0.5
+	local backSlopeLen = math.sqrt(backLen^2 + config.height^2)
+	local backAngle = math.atan2(config.height, backLen)
 
-	local backSlope = Instance.new("Part")
-	backSlope.Name = "BackSlope"
-	backSlope.Size = Vector3.new(backSlopeLength, 1, config.width)
-	backSlope.Color = Color3.fromRGB(40, 180, 40)
-	backSlope.Material = Enum.Material.SmoothPlastic
-	backSlope.Anchored = true
-	backSlope.CanCollide = true
-	-- Negative angle: +X goes DOWN
-	backSlope.CFrame = CFrame.new(
-		position.X + config.length + 6 + backLength/2,
-		position.Y + config.height/2 + 0.5,
+	local backPart = Instance.new("Part")
+	backPart.Name = "BackSlope"
+	backPart.Size = Vector3.new(backSlopeLen, 0.5, config.width)
+	backPart.Color = Color3.fromRGB(40, 180, 40)
+	backPart.Material = Enum.Material.SmoothPlastic
+	backPart.Anchored = true
+	backPart.CanCollide = false
+	backPart.CFrame = CFrame.new(
+		position.X + config.length + 8 + backLen/2,
+		position.Y + config.height/2,
 		position.Z
 	) * CFrame.Angles(0, 0, -backAngle)
-	backSlope.Parent = rampModel
+	backPart.Parent = rampModel
 
-	-- Side rails (yellow, like ExciteBike)
-	local totalRampLength = config.length + 6 + backLength
-	for _, side in ipairs({-1, 1}) do
-		local rail = Instance.new("Part")
-		rail.Name = "Rail"
-		rail.Size = Vector3.new(totalRampLength, 1, 0.5)
-		rail.Color = Color3.fromRGB(255, 220, 0)
-		rail.Material = Enum.Material.Metal
-		rail.Anchored = true
-		rail.CanCollide = false
-		rail.Position = Vector3.new(
-			position.X + totalRampLength/2,
-			position.Y + config.height/2 + 1.5,
-			position.Z + side * (config.width/2 + 0.3)
-		)
-		rail.Parent = rampModel
-	end
-
-	-- Arrow indicator on ramp
-	local arrow = Instance.new("Part")
-	arrow.Name = "Arrow"
-	arrow.Size = Vector3.new(5, 0.1, 3)
-	arrow.Color = Color3.fromRGB(255, 255, 255)
-	arrow.Material = Enum.Material.Neon
-	arrow.Transparency = 0.3
-	arrow.Anchored = true
-	arrow.CanCollide = false
-	arrow.CFrame = CFrame.new(
-		position.X + config.length * 0.3,
-		position.Y + config.height * 0.3 + 1,
-		position.Z
-	) * CFrame.Angles(0, 0, angle)
-	arrow.Parent = rampModel
-
-	-- Mark as ramp for bike physics
-	rampSurface:SetAttribute("IsRamp", true)
-	rampSurface:SetAttribute("RampHeight", config.height)
+	-- Mark for physics detection
+	rampPart:SetAttribute("IsRamp", true)
+	rampPart:SetAttribute("RampHeight", config.height)
 	topPlatform:SetAttribute("IsRamp", true)
 	topPlatform:SetAttribute("IsRampTop", true)
 	topPlatform:SetAttribute("RampHeight", config.height)
-	backSlope:SetAttribute("IsRamp", true)
+	backPart:SetAttribute("IsRamp", true)
 
-	rampModel.PrimaryPart = rampSurface
+	rampModel.PrimaryPart = rampPart
 	return rampModel
 end
 
 --==================================
--- MUD PATCH - Slows down (no collision blocking)
+-- MUD PATCH - Flat surface, no collision, drag only via raycast
 --==================================
 local function createMudPatch(position, size)
 	local mudModel = Instance.new("Model")
 	mudModel.Name = "MudPatch"
 
-	-- Main mud (NO COLLISION)
+	-- Flat mud surface - NO COLLISION (bike passes through, raycast detects it)
 	local mud = Instance.new("Part")
 	mud.Name = "MudSurface"
-	mud.Size = Vector3.new(size.X, 0.2, size.Z)
-	mud.Position = position
-	mud.Color = Color3.fromRGB(80, 50, 20)
+	mud.Size = Vector3.new(size.X, 0.1, size.Z)
+	mud.Position = Vector3.new(position.X, 0.05, position.Z)
+	mud.Color = Color3.fromRGB(70, 45, 15)
 	mud.Material = Enum.Material.Mud
 	mud.Anchored = true
-	mud.CanCollide = false -- IMPORTANT: No collision!
+	mud.CanCollide = false
 	mud.Parent = mudModel
-
-	-- Border
-	local border = Instance.new("Part")
-	border.Size = Vector3.new(size.X + 2, 0.1, size.Z + 2)
-	border.Position = position - Vector3.new(0, 0.05, 0)
-	border.Color = Color3.fromRGB(50, 30, 10)
-	border.Material = Enum.Material.Slate
-	border.Anchored = true
-	border.CanCollide = false
-	border.Parent = mudModel
 
 	mud:SetAttribute("IsMud", true)
 	mudModel.PrimaryPart = mud
@@ -362,7 +288,7 @@ local function populateTrack(track)
 	}
 
 	for _, m in ipairs(muds) do
-		local mud = createMudPatch(Vector3.new(m.x, 0.1, getLaneZ(m.lane)), Vector3.new(20, 0.2, 9))
+		local mud = createMudPatch(Vector3.new(m.x, 0, getLaneZ(m.lane)), Vector3.new(30, 0.1, 10))
 		mud.Parent = folder
 	end
 

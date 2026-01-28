@@ -24,25 +24,26 @@ BikeInputEvent.Parent = BikeEvents
 local PlayerBikes = {}
 local BikeStates = {}
 
--- FAST ARCADE PHYSICS!
+-- ARCADE PHYSICS
 local CONFIG = {
-	-- SPEED (FAST!)
-	MaxSpeed = 130,
-	BoostMaxSpeed = 180,
-	Acceleration = 80,
-	Deceleration = 12,
-	BrakeForce = 70,
+	-- SPEED
+	MaxSpeed = 100,
+	BoostMaxSpeed = 140,
+	Acceleration = 45,
+	Deceleration = 10,
+	BrakeForce = 50,
 	TurnSpeed = 3.0,
 
-	-- JUMP (Fun arcade feel)
+	-- JUMP
 	JumpMultiplier = 1.2,
-	MaxJumpVelocity = 55,
-	Gravity = 90,
+	MaxJumpVelocity = 50,
+	Gravity = 80,
 	AirControl = 0.4,
 
-	-- MUD (Drag only, never stop)
-	MudDrag = 40,
-	MudMinSpeed = 25,
+	-- MUD
+	MudDrag = 80,
+	MudMaxSpeed = 35,
+	MudAccelPenalty = 0.2,
 }
 
 local function createBike()
@@ -171,8 +172,11 @@ local function setupBike()
 			-- Ground angle
 			local groundAngle = math.deg(math.acos(math.clamp(normal.Y, -1, 1)))
 
-			-- Mud check
+			-- Mud check (check hit part or its parent model)
 			if hit:GetAttribute("IsMud") then
+				state.inMud = true
+			elseif hit.Parent and hit.Parent:FindFirstChild("MudSurface") then
+				-- Hit a child of mud model (like puddle)
 				state.inMud = true
 			end
 
@@ -266,17 +270,29 @@ local function setupBike()
 		local maxSpd = boost and CONFIG.BoostMaxSpeed or CONFIG.MaxSpeed
 		local acc = boost and CONFIG.Acceleration * 1.5 or CONFIG.Acceleration
 
-		-- MUD - drag only, never stop!
+		-- MUD - strong drag effect like driving through real mud
 		if state.inMud then
-			-- Apply drag
-			state.speed = state.speed - CONFIG.MudDrag * dt
-			-- Never go below minimum
-			if state.speed < CONFIG.MudMinSpeed then
-				state.speed = CONFIG.MudMinSpeed
+			-- Heavy drag pulls speed down
+			local dragForce = CONFIG.MudDrag * dt
+			state.speed = state.speed - dragForce
+
+			-- Cap max speed in mud (can't go fast through mud)
+			if state.speed > CONFIG.MudMaxSpeed then
+				state.speed = state.speed - dragForce * 2 -- Extra drag when over mud speed limit
 			end
-			-- Can still accelerate slowly
+
+			-- Clamp to minimum (don't stop completely, just crawl)
+			if state.speed < 15 then
+				state.speed = 15
+			end
+
+			-- Very limited acceleration in mud
 			if accel then
-				state.speed = state.speed + acc * 0.25 * dt
+				state.speed = state.speed + acc * CONFIG.MudAccelPenalty * dt
+				-- Still respect mud speed cap
+				if state.speed > CONFIG.MudMaxSpeed then
+					state.speed = CONFIG.MudMaxSpeed
+				end
 			end
 		else
 			-- Normal
@@ -304,10 +320,20 @@ local function setupBike()
 		local fwdZ = -math.cos(state.yRot)
 		local fwd = Vector3.new(fwdX, 0, fwdZ)
 
-		-- Gravity
-		if not state.grounded then
+		-- RAMP HANDLING - smoothly follow ramp surface
+		if state.onRamp and state.grounded then
+			-- Follow the ramp surface - move toward target height
+			local targetY = state.lastY
+			local currentY = body.Position.Y
+			local heightDiff = targetY - currentY
+			-- Smooth vertical velocity to follow ramp
+			state.vertVel = heightDiff * 15
+		elseif not state.grounded then
+			-- In air - apply gravity
 			state.vertVel = state.vertVel - CONFIG.Gravity * dt
 			state.vertVel = math.max(state.vertVel, -80)
+		else
+			state.vertVel = 0
 		end
 
 		-- Final velocity
