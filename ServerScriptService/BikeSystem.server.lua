@@ -113,7 +113,7 @@ local function createBike()
 
 	local vel = Instance.new("BodyVelocity")
 	vel.Name = "Velocity"
-	vel.MaxForce = Vector3.new(100000, 100000, 100000)
+	vel.MaxForce = Vector3.new(100000, 0, 100000) -- NO Y force - physics handles vertical
 	vel.Velocity = Vector3.zero
 	vel.Parent = body
 
@@ -320,23 +320,15 @@ local function setupBike()
 		local fwdZ = -math.cos(state.yRot)
 		local fwd = Vector3.new(fwdX, 0, fwdZ)
 
-		-- RAMP HANDLING - smoothly follow ramp surface
-		if state.onRamp and state.grounded then
-			-- Follow the ramp surface - move toward target height
-			local targetY = state.lastY
-			local currentY = body.Position.Y
-			local heightDiff = targetY - currentY
-			-- Smooth vertical velocity to follow ramp
-			state.vertVel = heightDiff * 15
-		elseif not state.grounded then
-			-- In air - apply gravity
+		-- Gravity when in air
+		if not state.grounded then
 			state.vertVel = state.vertVel - CONFIG.Gravity * dt
-			state.vertVel = math.max(state.vertVel, -80)
+			state.vertVel = math.max(state.vertVel, -60)
 		else
 			state.vertVel = 0
 		end
 
-		-- Final velocity
+		-- Final velocity - horizontal movement, let physics handle vertical on ramps
 		local hVel = fwd * state.speed
 		vel.Velocity = Vector3.new(hVel.X, state.vertVel, hVel.Z)
 	end)

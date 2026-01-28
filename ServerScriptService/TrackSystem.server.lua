@@ -25,38 +25,47 @@ local function createTrack()
 		ground.Parent = track
 	end
 
-	-- COMPLETE BOUNDARY - All 4 sides
-	-- Left and Right walls
-	for _, side in ipairs({-1, 1}) do
-		local sideWall = Instance.new("Part")
-		sideWall.Name = "SideWall"
-		sideWall.Size = Vector3.new(TrackConfig.TrackLength + 100, 10, 3)
-		sideWall.Position = Vector3.new(TrackConfig.TrackLength/2, 5, side * (TrackConfig.TrackWidth/2 + 1.5))
-		sideWall.Color = Color3.fromRGB(120, 60, 60)
-		sideWall.Material = Enum.Material.Brick
-		sideWall.Anchored = true
-		sideWall.CanCollide = true
-		sideWall.Parent = track
-	end
+	-- BOUNDARY WALLS - All 4 sides, player cannot escape
+	-- Left wall (Z negative side)
+	local leftWall = Instance.new("Part")
+	leftWall.Name = "LeftWall"
+	leftWall.Size = Vector3.new(TrackConfig.TrackLength + 50, 15, 5)
+	leftWall.Position = Vector3.new(TrackConfig.TrackLength/2, 7.5, -(TrackConfig.TrackWidth/2 + 2.5))
+	leftWall.Color = Color3.fromRGB(100, 100, 100)
+	leftWall.Material = Enum.Material.Concrete
+	leftWall.Anchored = true
+	leftWall.CanCollide = true
+	leftWall.Parent = track
 
-	-- Back wall (behind start)
+	-- Right wall (Z positive side)
+	local rightWall = Instance.new("Part")
+	rightWall.Name = "RightWall"
+	rightWall.Size = Vector3.new(TrackConfig.TrackLength + 50, 15, 5)
+	rightWall.Position = Vector3.new(TrackConfig.TrackLength/2, 7.5, TrackConfig.TrackWidth/2 + 2.5)
+	rightWall.Color = Color3.fromRGB(100, 100, 100)
+	rightWall.Material = Enum.Material.Concrete
+	rightWall.Anchored = true
+	rightWall.CanCollide = true
+	rightWall.Parent = track
+
+	-- Back wall (behind start, X negative)
 	local backWall = Instance.new("Part")
 	backWall.Name = "BackWall"
-	backWall.Size = Vector3.new(3, 10, TrackConfig.TrackWidth + 10)
-	backWall.Position = Vector3.new(-10, 5, 0)
-	backWall.Color = Color3.fromRGB(120, 60, 60)
-	backWall.Material = Enum.Material.Brick
+	backWall.Size = Vector3.new(5, 15, TrackConfig.TrackWidth + 20)
+	backWall.Position = Vector3.new(-15, 7.5, 0)
+	backWall.Color = Color3.fromRGB(100, 100, 100)
+	backWall.Material = Enum.Material.Concrete
 	backWall.Anchored = true
 	backWall.CanCollide = true
 	backWall.Parent = track
 
-	-- Front wall (after finish)
+	-- Front wall (after finish, X positive)
 	local frontWall = Instance.new("Part")
 	frontWall.Name = "FrontWall"
-	frontWall.Size = Vector3.new(3, 10, TrackConfig.TrackWidth + 10)
-	frontWall.Position = Vector3.new(TrackConfig.TrackLength + 10, 5, 0)
-	frontWall.Color = Color3.fromRGB(120, 60, 60)
-	frontWall.Material = Enum.Material.Brick
+	frontWall.Size = Vector3.new(5, 15, TrackConfig.TrackWidth + 20)
+	frontWall.Position = Vector3.new(TrackConfig.TrackLength + 15, 7.5, 0)
+	frontWall.Color = Color3.fromRGB(100, 100, 100)
+	frontWall.Material = Enum.Material.Concrete
 	frontWall.Anchored = true
 	frontWall.CanCollide = true
 	frontWall.Parent = track
@@ -85,80 +94,38 @@ local function createTrack()
 end
 
 --==================================
--- RAMP - No collision, bike smoothly rides over via code
+-- RAMP - Simple WedgePart, bike physically rides up and launches
 --==================================
 local function createRamp(position, rampSize)
 	local rampModel = Instance.new("Model")
 	rampModel.Name = "Ramp"
 
 	local sizes = {
-		small = {length = 30, height = 5, width = 10},
-		medium = {length = 45, height = 8, width = 10},
-		large = {length = 60, height = 12, width = 11},
+		small = {length = 25, height = 4, width = 12},
+		medium = {length = 35, height = 6, width = 12},
+		large = {length = 50, height = 9, width = 13},
 	}
 
 	local config = sizes[rampSize] or sizes.medium
-	local angle = math.atan2(config.height, config.length)
-	local slopeLen = math.sqrt(config.length^2 + config.height^2)
 
-	-- UP RAMP - NO COLLISION, raycast only
-	local rampPart = Instance.new("Part")
-	rampPart.Name = "RampSurface"
-	rampPart.Size = Vector3.new(slopeLen, 0.5, config.width)
-	rampPart.Color = Color3.fromRGB(50, 200, 50)
-	rampPart.Material = Enum.Material.SmoothPlastic
-	rampPart.Anchored = true
-	rampPart.CanCollide = false
-	rampPart.CFrame = CFrame.new(
+	-- RAMP - WedgePart with collision, bike rides up naturally
+	local ramp = Instance.new("WedgePart")
+	ramp.Name = "Ramp"
+	ramp.Size = Vector3.new(config.width, config.height, config.length)
+	ramp.Color = Color3.fromRGB(50, 180, 50)
+	ramp.Material = Enum.Material.SmoothPlastic
+	ramp.Anchored = true
+	ramp.CanCollide = true
+	-- +90° Y rotation: low end at -X, high end at +X, bike goes UP
+	ramp.CFrame = CFrame.new(
 		position.X + config.length/2,
 		position.Y + config.height/2,
 		position.Z
-	) * CFrame.Angles(0, 0, angle)
-	rampPart.Parent = rampModel
+	) * CFrame.Angles(0, math.rad(90), 0)
+	ramp.Parent = rampModel
 
-	-- TOP PLATFORM - NO COLLISION
-	local topPlatform = Instance.new("Part")
-	topPlatform.Name = "TopPlatform"
-	topPlatform.Size = Vector3.new(8, 0.5, config.width)
-	topPlatform.Color = Color3.fromRGB(60, 220, 60)
-	topPlatform.Material = Enum.Material.SmoothPlastic
-	topPlatform.Anchored = true
-	topPlatform.CanCollide = false
-	topPlatform.Position = Vector3.new(
-		position.X + config.length + 4,
-		position.Y + config.height,
-		position.Z
-	)
-	topPlatform.Parent = rampModel
-
-	-- DOWN RAMP - NO COLLISION
-	local backLen = config.length * 0.5
-	local backSlopeLen = math.sqrt(backLen^2 + config.height^2)
-	local backAngle = math.atan2(config.height, backLen)
-
-	local backPart = Instance.new("Part")
-	backPart.Name = "BackSlope"
-	backPart.Size = Vector3.new(backSlopeLen, 0.5, config.width)
-	backPart.Color = Color3.fromRGB(40, 180, 40)
-	backPart.Material = Enum.Material.SmoothPlastic
-	backPart.Anchored = true
-	backPart.CanCollide = false
-	backPart.CFrame = CFrame.new(
-		position.X + config.length + 8 + backLen/2,
-		position.Y + config.height/2,
-		position.Z
-	) * CFrame.Angles(0, 0, -backAngle)
-	backPart.Parent = rampModel
-
-	-- Mark for physics detection
-	rampPart:SetAttribute("IsRamp", true)
-	rampPart:SetAttribute("RampHeight", config.height)
-	topPlatform:SetAttribute("IsRamp", true)
-	topPlatform:SetAttribute("IsRampTop", true)
-	topPlatform:SetAttribute("RampHeight", config.height)
-	backPart:SetAttribute("IsRamp", true)
-
-	rampModel.PrimaryPart = rampPart
+	ramp:SetAttribute("IsRamp", true)
+	rampModel.PrimaryPart = ramp
 	return rampModel
 end
 
