@@ -21,8 +21,20 @@ local BikeInputEvent = Instance.new("RemoteEvent")
 BikeInputEvent.Name = "BikeInput"
 BikeInputEvent.Parent = BikeEvents
 
+local StartTimerEvent = Instance.new("RemoteEvent")
+StartTimerEvent.Name = "StartTimer"
+StartTimerEvent.Parent = BikeEvents
+
+local StopTimerEvent = Instance.new("RemoteEvent")
+StopTimerEvent.Name = "StopTimer"
+StopTimerEvent.Parent = BikeEvents
+
 local PlayerBikes = {}
 local BikeStates = {}
+local PlayerRaceStarted = {}
+local PlayerFinished = {}
+
+local FINISH_LINE_X = 4975
 
 -- ARCADE PHYSICS
 local CONFIG = {
@@ -236,13 +248,17 @@ local function setupBike()
 			local player = Players:GetPlayerFromCharacter(occ.Parent)
 			if player then
 				PlayerBikes[player] = bike
+				PlayerRaceStarted[player] = true
+				PlayerFinished[player] = false
 				prompt.Enabled = false
 				MountBikeEvent:FireClient(player, bike)
+				StartTimerEvent:FireClient(player)
 			end
 		else
 			for p, b in pairs(PlayerBikes) do
 				if b == bike then
 					PlayerBikes[p] = nil
+					PlayerRaceStarted[p] = false
 					prompt.Enabled = true
 					DismountBikeEvent:FireClient(p)
 					state.speed = 0
@@ -331,6 +347,14 @@ local function setupBike()
 		-- Final velocity - horizontal movement, let physics handle vertical on ramps
 		local hVel = fwd * state.speed
 		vel.Velocity = Vector3.new(hVel.X, state.vertVel, hVel.Z)
+
+		-- Check finish line
+		if PlayerRaceStarted[player] and not PlayerFinished[player] then
+			if body.Position.X >= FINISH_LINE_X then
+				PlayerFinished[player] = true
+				StopTimerEvent:FireClient(player)
+			end
+		end
 	end)
 
 	return bike

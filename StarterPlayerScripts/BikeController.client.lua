@@ -13,6 +13,8 @@ local BikeEvents = ReplicatedStorage:WaitForChild("BikeEvents")
 local MountBikeEvent = BikeEvents:WaitForChild("MountBike")
 local DismountBikeEvent = BikeEvents:WaitForChild("DismountBike")
 local BikeInputEvent = BikeEvents:WaitForChild("BikeInput")
+local StartTimerEvent = BikeEvents:WaitForChild("StartTimer")
+local StopTimerEvent = BikeEvents:WaitForChild("StopTimer")
 
 -- State
 local currentBike = nil
@@ -32,6 +34,12 @@ local MAX_HEAT = 100
 local HEAT_PER_BOOST = 20
 local COOLDOWN_RATE = 12
 local OVERHEAT_DURATION = 1.5
+
+-- Timer
+local raceStartTime = 0
+local raceTime = 0
+local timerRunning = false
+local raceFinished = false
 
 -- UI Setup
 local function createBikeUI()
@@ -110,6 +118,29 @@ local function createBikeUI()
 	controlsLabel.Font = Enum.Font.SourceSans
 	controlsLabel.Parent = screenGui
 
+	-- Timer display
+	local timerFrame = Instance.new("Frame")
+	timerFrame.Name = "TimerFrame"
+	timerFrame.Size = UDim2.new(0, 200, 0, 60)
+	timerFrame.Position = UDim2.new(0.5, -100, 0, 50)
+	timerFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+	timerFrame.BorderSizePixel = 0
+	timerFrame.Parent = screenGui
+
+	local timerCorner = Instance.new("UICorner")
+	timerCorner.CornerRadius = UDim.new(0, 10)
+	timerCorner.Parent = timerFrame
+
+	local timerLabel = Instance.new("TextLabel")
+	timerLabel.Name = "TimerLabel"
+	timerLabel.Size = UDim2.new(1, 0, 1, 0)
+	timerLabel.BackgroundTransparency = 1
+	timerLabel.Text = "00:00.00"
+	timerLabel.TextColor3 = Color3.fromRGB(0, 255, 0)
+	timerLabel.TextScaled = true
+	timerLabel.Font = Enum.Font.Code
+	timerLabel.Parent = timerFrame
+
 	screenGui.Parent = player.PlayerGui
 	return screenGui
 end
@@ -178,8 +209,25 @@ DismountBikeEvent.OnClientEvent:Connect(function()
 	isBraking = false
 	steerInput = 0
 	isBoosting = false
+	timerRunning = false
 	enableJump()
 	print("Dismounted!")
+end)
+
+-- Timer events
+StartTimerEvent.OnClientEvent:Connect(function()
+	raceStartTime = tick()
+	raceTime = 0
+	timerRunning = true
+	raceFinished = false
+	print("Race started!")
+end)
+
+StopTimerEvent.OnClientEvent:Connect(function()
+	timerRunning = false
+	raceFinished = true
+	raceTime = tick() - raceStartTime
+	print("Race finished! Time: " .. string.format("%.2f", raceTime) .. " seconds")
 end)
 
 -- Input handling
@@ -261,6 +309,25 @@ RunService.Heartbeat:Connect(function(deltaTime)
 		end
 
 		updateUI()
+
+		-- Update timer
+		if timerRunning then
+			raceTime = tick() - raceStartTime
+		end
+
+		-- Update timer display
+		local timerLabel = bikeUI:FindFirstChild("TimerFrame") and bikeUI.TimerFrame:FindFirstChild("TimerLabel")
+		if timerLabel then
+			local mins = math.floor(raceTime / 60)
+			local secs = raceTime % 60
+			timerLabel.Text = string.format("%02d:%05.2f", mins, secs)
+
+			if raceFinished then
+				timerLabel.TextColor3 = Color3.fromRGB(255, 215, 0) -- Gold when finished
+			else
+				timerLabel.TextColor3 = Color3.fromRGB(0, 255, 0) -- Green while racing
+			end
+		end
 	end
 end)
 

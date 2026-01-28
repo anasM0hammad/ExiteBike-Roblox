@@ -12,8 +12,8 @@ local function createTrack()
 	local track = Instance.new("Model")
 	track.Name = "ExciteTrack"
 
-	-- Ground
-	for i = 1, 10 do
+	-- Ground (extends past finish line)
+	for i = 1, 11 do
 		local ground = Instance.new("Part")
 		ground.Name = "Ground_" .. i
 		ground.Size = Vector3.new(500, 3, TrackConfig.TrackWidth)
@@ -24,6 +24,17 @@ local function createTrack()
 		ground.CanCollide = true
 		ground.Parent = track
 	end
+
+	-- Finish area ground (extra platform after finish)
+	local finishGround = Instance.new("Part")
+	finishGround.Name = "FinishGround"
+	finishGround.Size = Vector3.new(200, 3, TrackConfig.TrackWidth + 20)
+	finishGround.Position = Vector3.new(TrackConfig.TrackLength + 100, -1.5, 0)
+	finishGround.Color = Color3.fromRGB(60, 60, 65)
+	finishGround.Material = Enum.Material.Concrete
+	finishGround.Anchored = true
+	finishGround.CanCollide = true
+	finishGround.Parent = track
 
 	-- BOUNDARY WALLS - All 4 sides, player cannot escape
 	-- Left wall (Z negative side)
@@ -59,11 +70,11 @@ local function createTrack()
 	backWall.CanCollide = true
 	backWall.Parent = track
 
-	-- Front wall (after finish, X positive)
+	-- Front wall (after finish area, X positive)
 	local frontWall = Instance.new("Part")
 	frontWall.Name = "FrontWall"
 	frontWall.Size = Vector3.new(5, 15, TrackConfig.TrackWidth + 20)
-	frontWall.Position = Vector3.new(TrackConfig.TrackLength + 15, 7.5, 0)
+	frontWall.Position = Vector3.new(TrackConfig.TrackLength + 200, 7.5, 0)
 	frontWall.Color = Color3.fromRGB(100, 100, 100)
 	frontWall.Material = Enum.Material.Concrete
 	frontWall.Anchored = true
