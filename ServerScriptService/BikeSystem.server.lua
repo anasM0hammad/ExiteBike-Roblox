@@ -25,17 +25,16 @@ local function createBike()
 	local bike = Instance.new("Model")
 	bike.Name = "ExciteBike"
 
-	-- Main body - oriented so Z is the long axis (forward/backward)
-	-- Size: X=width, Y=height, Z=length
+	-- Main body - long in Z axis (forward/backward direction)
 	local body = Instance.new("Part")
 	body.Name = "Body"
-	body.Size = Vector3.new(3, 1.5, 6) -- 3 wide, 6 long
+	body.Size = Vector3.new(3, 1.5, 6)
 	body.Color = Color3.fromRGB(255, 50, 50)
 	body.Anchored = false
 	body.CanCollide = true
 	body.Parent = bike
 
-	-- Front wheel (at front of bike, -Z direction)
+	-- Front wheel
 	local frontWheel = Instance.new("Part")
 	frontWheel.Name = "FrontWheel"
 	frontWheel.Shape = Enum.PartType.Cylinder
@@ -45,7 +44,7 @@ local function createBike()
 	frontWheel.CanCollide = true
 	frontWheel.Parent = bike
 
-	-- Back wheel (at back of bike, +Z direction)
+	-- Back wheel
 	local backWheel = Instance.new("Part")
 	backWheel.Name = "BackWheel"
 	backWheel.Shape = Enum.PartType.Cylinder
@@ -55,7 +54,7 @@ local function createBike()
 	backWheel.CanCollide = true
 	backWheel.Parent = bike
 
-	-- Seat on top of body, facing forward (-Z is forward in Roblox)
+	-- Seat
 	local seat = Instance.new("Seat")
 	seat.Name = "Seat"
 	seat.Size = Vector3.new(2, 0.5, 2)
@@ -64,20 +63,15 @@ local function createBike()
 	seat.CanCollide = false
 	seat.Parent = bike
 
-	-- Set primary part before positioning
 	bike.PrimaryPart = body
 
-	-- Position all parts (body at origin, others relative to it)
-	-- No rotation at creation - we rotate the whole model at spawn
+	-- Position parts - all relative, no rotation yet
 	body.CFrame = CFrame.new(0, 2, 0)
-	-- Front wheel: in front (-Z), below body center
 	frontWheel.CFrame = CFrame.new(0, 1.5, -2.5) * CFrame.Angles(0, 0, math.rad(90))
-	-- Back wheel: behind (+Z), below body center
 	backWheel.CFrame = CFrame.new(0, 1.5, 2.5) * CFrame.Angles(0, 0, math.rad(90))
-	-- Seat: on top of body, no rotation (inherits from model)
 	seat.CFrame = CFrame.new(0, 3, 0)
 
-	-- Weld everything to body
+	-- Weld all parts to body
 	local function weldTo(part, parent)
 		local weld = Instance.new("WeldConstraint")
 		weld.Part0 = parent
@@ -89,23 +83,23 @@ local function createBike()
 	weldTo(backWheel, body)
 	weldTo(seat, body)
 
-	-- Add BodyGyro to keep bike upright and handle steering
+	-- BodyGyro keeps bike upright and controls steering
 	local gyro = Instance.new("BodyGyro")
 	gyro.Name = "StabilityGyro"
 	gyro.MaxTorque = Vector3.new(100000, 100000, 100000)
 	gyro.P = 10000
 	gyro.D = 500
-	gyro.CFrame = CFrame.Angles(0, math.rad(90), 0) -- Start facing +X (track direction)
+	gyro.CFrame = CFrame.new()
 	gyro.Parent = body
 
-	-- Add BodyVelocity for movement (starts at zero)
+	-- BodyVelocity controls movement
 	local velocity = Instance.new("BodyVelocity")
 	velocity.Name = "DriveVelocity"
 	velocity.MaxForce = Vector3.new(50000, 0, 50000)
 	velocity.Velocity = Vector3.new(0, 0, 0)
 	velocity.Parent = body
 
-	-- Add proximity prompt for mounting
+	-- Proximity prompt for mounting
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "MountPrompt"
 	prompt.ActionText = "Ride Bike"
@@ -121,22 +115,27 @@ end
 local function setupBike()
 	local bike = createBike()
 
-	-- Spawn bike facing +X direction (along the track)
-	-- Rotate 90 degrees around Y so LookVector points to +X
-	bike:SetPrimaryPartCFrame(CFrame.new(10, 3, 0) * CFrame.Angles(0, math.rad(-90), 0))
+	-- Spawn facing +X (along the track)
+	-- Y rotation of -90 degrees makes LookVector point to +X
+	local spawnRotation = math.rad(-90)
+	bike:SetPrimaryPartCFrame(CFrame.new(10, 3, 0) * CFrame.Angles(0, spawnRotation, 0))
 	bike.Parent = workspace
 
 	local body = bike.PrimaryPart
 	local seat = bike:FindFirstChild("Seat")
 	local prompt = body:FindFirstChild("MountPrompt")
+	local gyro = body:FindFirstChild("StabilityGyro")
 
-	-- Store initial facing direction for gyro
-	local currentYRotation = math.rad(-90) -- Facing +X
+	-- Track current Y rotation (in radians)
+	local currentYRotation = spawnRotation
 
-	-- Handle proximity prompt (mount)
+	-- Set initial gyro orientation
+	gyro.CFrame = CFrame.Angles(0, currentYRotation, 0)
+
+	-- Handle mounting
 	if prompt then
 		prompt.Triggered:Connect(function(player)
-			if seat.Occupant then return end -- Already occupied
+			if seat.Occupant then return end
 
 			local character = player.Character
 			if not character then return end
@@ -144,28 +143,23 @@ local function setupBike()
 			local humanoid = character:FindFirstChild("Humanoid")
 			if not humanoid then return end
 
-			-- Sit the player
 			seat:Sit(humanoid)
 		end)
 	end
 
-	-- Track seat occupancy changes
+	-- Track seat occupancy
 	if seat then
 		seat:GetPropertyChangedSignal("Occupant"):Connect(function()
 			local occupant = seat.Occupant
 			if occupant then
-				-- Player mounted
 				local character = occupant.Parent
 				local player = Players:GetPlayerFromCharacter(character)
 				if player then
 					PlayerBikes[player] = bike
-					-- Hide mount prompt while occupied
 					prompt.Enabled = false
-					-- Send current rotation so client knows orientation
-					MountBikeEvent:FireClient(player, bike, currentYRotation)
+					MountBikeEvent:FireClient(player, bike)
 				end
 			else
-				-- Player dismounted
 				for player, playerBike in pairs(PlayerBikes) do
 					if playerBike == bike then
 						PlayerBikes[player] = nil
@@ -183,7 +177,7 @@ local function setupBike()
 		end)
 	end
 
-	-- Handle bike movement from client
+	-- Handle input from client
 	local BikeInputEvent = Instance.new("RemoteEvent")
 	BikeInputEvent.Name = "BikeInput"
 	BikeInputEvent.Parent = BikeEvents
@@ -200,23 +194,26 @@ local function setupBike()
 
 		if not driveVelocity or not stabilityGyro then return end
 
-		-- Apply steering (update Y rotation)
-		local turnSpeed = 1.5
+		-- Steering: A (steer=-1) should turn left, D (steer=1) should turn right
+		-- In Roblox, positive Y rotation = counter-clockwise from above = turning left
+		-- So: A (left) needs positive rotation change, D (right) needs negative
+		local turnSpeed = 2.0
 		currentYRotation = currentYRotation - (steer * turnSpeed * 0.016)
 
-		-- Update gyro to new facing direction
+		-- Update gyro to rotate the bike visually
 		stabilityGyro.CFrame = CFrame.Angles(0, currentYRotation, 0)
 
-		-- Calculate forward direction from current rotation
-		local forwardX = math.cos(currentYRotation + math.rad(90))
-		local forwardZ = math.sin(currentYRotation + math.rad(90))
+		-- Calculate forward direction based on current Y rotation
+		-- In Roblox: at Y=0, forward is -Z. We use the standard rotation formula.
+		-- forward = (-sin(Y), 0, -cos(Y))
+		local forwardX = -math.sin(currentYRotation)
+		local forwardZ = -math.cos(currentYRotation)
 		local forwardVector = Vector3.new(forwardX, 0, forwardZ)
 
-		-- Calculate speed (throttle: -1.5 to 1.5 with boost)
+		-- Apply speed
 		local maxSpeed = 60
 		local speed = throttle * maxSpeed
 
-		-- Apply velocity in forward direction
 		driveVelocity.Velocity = forwardVector * speed
 	end)
 
@@ -226,7 +223,7 @@ end
 -- Initialize
 local bike = setupBike()
 
--- Clean up when player leaves
+-- Clean up
 Players.PlayerRemoving:Connect(function(player)
 	PlayerBikes[player] = nil
 end)
