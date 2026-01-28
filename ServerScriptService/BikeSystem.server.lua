@@ -1,10 +1,11 @@
 -- BikeSystem.server.lua
--- Server-side bike mounting and physics
+-- Server-side bike mounting and physics (ExciteBike style)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
--- Create RemoteEvents for client-server communication
+-- Create RemoteEvents
 local BikeEvents = Instance.new("Folder")
 BikeEvents.Name = "BikeEvents"
 BikeEvents.Parent = ReplicatedStorage
@@ -17,15 +18,32 @@ local DismountBikeEvent = Instance.new("RemoteEvent")
 DismountBikeEvent.Name = "DismountBike"
 DismountBikeEvent.Parent = BikeEvents
 
--- Track which player is on which bike
-local PlayerBikes = {}
+local BikeInputEvent = Instance.new("RemoteEvent")
+BikeInputEvent.Name = "BikeInput"
+BikeInputEvent.Parent = BikeEvents
 
--- Create a simple bike model
+-- Track players and bikes
+local PlayerBikes = {}
+local BikeStates = {}
+
+-- Bike physics config
+local BIKE_CONFIG = {
+	MaxSpeed = 70,
+	BoostMaxSpeed = 100,
+	Acceleration = 40,
+	Deceleration = 15,  -- Natural slowdown
+	BrakeForce = 60,    -- Brake strength
+	TurnSpeed = 2.5,
+	JumpForce = 45,
+	Gravity = 80,
+}
+
+-- Create bike model
 local function createBike()
 	local bike = Instance.new("Model")
 	bike.Name = "ExciteBike"
 
-	-- Main body - long in Z axis (forward/backward direction)
+	-- Main body
 	local body = Instance.new("Part")
 	body.Name = "Body"
 	body.Size = Vector3.new(3, 1.5, 6)
@@ -65,13 +83,13 @@ local function createBike()
 
 	bike.PrimaryPart = body
 
-	-- Position parts - all relative, no rotation yet
+	-- Position parts
 	body.CFrame = CFrame.new(0, 2, 0)
 	frontWheel.CFrame = CFrame.new(0, 1.5, -2.5) * CFrame.Angles(0, 0, math.rad(90))
 	backWheel.CFrame = CFrame.new(0, 1.5, 2.5) * CFrame.Angles(0, 0, math.rad(90))
 	seat.CFrame = CFrame.new(0, 3, 0)
 
-	-- Weld all parts to body
+	-- Weld parts
 	local function weldTo(part, parent)
 		local weld = Instance.new("WeldConstraint")
 		weld.Part0 = parent
@@ -83,23 +101,22 @@ local function createBike()
 	weldTo(backWheel, body)
 	weldTo(seat, body)
 
-	-- BodyGyro keeps bike upright and controls steering
+	-- BodyGyro for steering and stability
 	local gyro = Instance.new("BodyGyro")
 	gyro.Name = "StabilityGyro"
 	gyro.MaxTorque = Vector3.new(100000, 100000, 100000)
 	gyro.P = 10000
 	gyro.D = 500
-	gyro.CFrame = CFrame.new()
 	gyro.Parent = body
 
-	-- BodyVelocity controls movement
+	-- BodyVelocity for movement
 	local velocity = Instance.new("BodyVelocity")
 	velocity.Name = "DriveVelocity"
-	velocity.MaxForce = Vector3.new(50000, 0, 50000)
+	velocity.MaxForce = Vector3.new(50000, 50000, 50000)
 	velocity.Velocity = Vector3.new(0, 0, 0)
 	velocity.Parent = body
 
-	-- Proximity prompt for mounting
+	-- Proximity prompt
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "MountPrompt"
 	prompt.ActionText = "Ride Bike"
@@ -111,12 +128,10 @@ local function createBike()
 	return bike
 end
 
--- Setup bike in workspace
+-- Setup bike
 local function setupBike()
 	local bike = createBike()
 
-	-- Spawn facing +X (along the track)
-	-- Y rotation of -90 degrees makes LookVector point to +X
 	local spawnRotation = math.rad(-90)
 	bike:SetPrimaryPartCFrame(CFrame.new(10, 3, 0) * CFrame.Angles(0, spawnRotation, 0))
 	bike.Parent = workspace
@@ -125,14 +140,52 @@ local function setupBike()
 	local seat = bike:FindFirstChild("Seat")
 	local prompt = body:FindFirstChild("MountPrompt")
 	local gyro = body:FindFirstChild("StabilityGyro")
+	local driveVelocity = body:FindFirstChild("DriveVelocity")
 
-	-- Track current Y rotation (in radians)
-	local currentYRotation = spawnRotation
+	-- Initialize bike state
+	local bikeState = {
+		currentSpeed = 0,
+		currentYRotation = spawnRotation,
+		verticalVelocity = 0,
+		isGrounded = true,
+		lastGroundY = 3,
+	}
+	BikeStates[bike] = bikeState
 
-	-- Set initial gyro orientation
-	gyro.CFrame = CFrame.Angles(0, currentYRotation, 0)
+	gyro.CFrame = CFrame.Angles(0, spawnRotation, 0)
 
-	-- Handle mounting
+	-- Ground detection
+	local function checkGrounded()
+		local rayOrigin = body.Position
+		local rayDirection = Vector3.new(0, -3, 0)
+		local rayParams = RaycastParams.new()
+		rayParams.FilterDescendantsInstances = {bike}
+		rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+		local result = workspace:Raycast(rayOrigin, rayDirection, rayParams)
+		if result then
+			bikeState.isGrounded = true
+			bikeState.lastGroundY = result.Position.Y + 2
+
+			-- Check if we hit a ramp
+			local hitPart = result.Instance
+			if hitPart:GetAttribute("IsRamp") then
+				local rampForce = hitPart:GetAttribute("JumpForce") or BIKE_CONFIG.JumpForce
+				local speedRatio = bikeState.currentSpeed / BIKE_CONFIG.MaxSpeed
+				if speedRatio > 0.3 then
+					bikeState.verticalVelocity = rampForce * speedRatio
+					bikeState.isGrounded = false
+				end
+			end
+
+			return true, result.Position.Y
+		else
+			bikeState.isGrounded = false
+			return false, nil
+		end
+	end
+
+	-- Mounting
 	if prompt then
 		prompt.Triggered:Connect(function(player)
 			if seat.Occupant then return end
@@ -147,7 +200,7 @@ local function setupBike()
 		end)
 	end
 
-	-- Track seat occupancy
+	-- Seat occupancy
 	if seat then
 		seat:GetPropertyChangedSignal("Occupant"):Connect(function()
 			local occupant = seat.Occupant
@@ -165,11 +218,8 @@ local function setupBike()
 						PlayerBikes[player] = nil
 						prompt.Enabled = true
 						DismountBikeEvent:FireClient(player)
-						-- Stop the bike
-						local driveVelocity = body:FindFirstChild("DriveVelocity")
-						if driveVelocity then
-							driveVelocity.Velocity = Vector3.new(0, 0, 0)
-						end
+						bikeState.currentSpeed = 0
+						driveVelocity.Velocity = Vector3.new(0, 0, 0)
 						break
 					end
 				end
@@ -177,44 +227,68 @@ local function setupBike()
 		end)
 	end
 
-	-- Handle input from client
-	local BikeInputEvent = Instance.new("RemoteEvent")
-	BikeInputEvent.Name = "BikeInput"
-	BikeInputEvent.Parent = BikeEvents
-
-	BikeInputEvent.OnServerEvent:Connect(function(player, throttle, steer)
+	-- Handle input
+	BikeInputEvent.OnServerEvent:Connect(function(player, isAccelerating, isBraking, isBoosting, steer)
 		local playerBike = PlayerBikes[player]
 		if not playerBike or playerBike ~= bike then return end
 
 		local bikeBody = playerBike.PrimaryPart
 		if not bikeBody then return end
 
-		local driveVelocity = bikeBody:FindFirstChild("DriveVelocity")
-		local stabilityGyro = bikeBody:FindFirstChild("StabilityGyro")
+		local state = BikeStates[bike]
+		if not state then return end
 
-		if not driveVelocity or not stabilityGyro then return end
+		local dt = 0.016 -- Approximate delta time
 
-		-- Steering: A (steer=-1) should turn left, D (steer=1) should turn right
-		-- In Roblox, positive Y rotation = counter-clockwise from above = turning left
-		-- So: A (left) needs positive rotation change, D (right) needs negative
-		local turnSpeed = 2.0
-		currentYRotation = currentYRotation - (steer * turnSpeed * 0.016)
+		-- Determine max speed
+		local maxSpeed = isBoosting and BIKE_CONFIG.BoostMaxSpeed or BIKE_CONFIG.MaxSpeed
 
-		-- Update gyro to rotate the bike visually
-		stabilityGyro.CFrame = CFrame.Angles(0, currentYRotation, 0)
+		-- Handle acceleration/braking/deceleration
+		if isAccelerating then
+			-- Accelerate
+			local accel = isBoosting and BIKE_CONFIG.Acceleration * 1.5 or BIKE_CONFIG.Acceleration
+			state.currentSpeed = math.min(state.currentSpeed + accel * dt, maxSpeed)
+		elseif isBraking then
+			-- Brake (but don't go negative)
+			state.currentSpeed = math.max(state.currentSpeed - BIKE_CONFIG.BrakeForce * dt, 0)
+		else
+			-- Natural deceleration
+			state.currentSpeed = math.max(state.currentSpeed - BIKE_CONFIG.Deceleration * dt, 0)
+		end
 
-		-- Calculate forward direction based on current Y rotation
-		-- In Roblox: at Y=0, forward is -Z. We use the standard rotation formula.
-		-- forward = (-sin(Y), 0, -cos(Y))
-		local forwardX = -math.sin(currentYRotation)
-		local forwardZ = -math.cos(currentYRotation)
+		-- Steering (only when moving)
+		if state.currentSpeed > 5 then
+			local turnAmount = steer * BIKE_CONFIG.TurnSpeed * dt
+			-- Reduce turning at high speeds for stability
+			local speedFactor = 1 - (state.currentSpeed / maxSpeed) * 0.3
+			state.currentYRotation = state.currentYRotation - (turnAmount * speedFactor)
+		end
+
+		-- Update gyro
+		gyro.CFrame = CFrame.Angles(0, state.currentYRotation, 0)
+
+		-- Calculate forward direction
+		local forwardX = -math.sin(state.currentYRotation)
+		local forwardZ = -math.cos(state.currentYRotation)
 		local forwardVector = Vector3.new(forwardX, 0, forwardZ)
 
-		-- Apply speed
-		local maxSpeed = 60
-		local speed = throttle * maxSpeed
+		-- Ground check and vertical velocity
+		local grounded, groundY = checkGrounded()
 
-		driveVelocity.Velocity = forwardVector * speed
+		if not grounded then
+			-- Apply gravity when in air
+			state.verticalVelocity = state.verticalVelocity - BIKE_CONFIG.Gravity * dt
+		else
+			-- On ground
+			if state.verticalVelocity < 0 then
+				state.verticalVelocity = 0
+			end
+		end
+
+		-- Apply velocity
+		local horizontalVelocity = forwardVector * state.currentSpeed
+		local finalVelocity = Vector3.new(horizontalVelocity.X, state.verticalVelocity, horizontalVelocity.Z)
+		driveVelocity.Velocity = finalVelocity
 	end)
 
 	return bike
@@ -223,7 +297,7 @@ end
 -- Initialize
 local bike = setupBike()
 
--- Clean up
+-- Cleanup
 Players.PlayerRemoving:Connect(function(player)
 	PlayerBikes[player] = nil
 end)

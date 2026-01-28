@@ -5,11 +5,10 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
-local ContextActionService = game:GetService("ContextActionService")
 
 local player = Players.LocalPlayer
 
--- Wait for events to be created by server
+-- Wait for events
 local BikeEvents = ReplicatedStorage:WaitForChild("BikeEvents")
 local MountBikeEvent = BikeEvents:WaitForChild("MountBike")
 local DismountBikeEvent = BikeEvents:WaitForChild("DismountBike")
@@ -23,16 +22,16 @@ local currentHeat = 0
 local isOverheated = false
 
 -- Input state
-local throttleInput = 0 -- W/S: 1 = forward, -1 = backward
-local steerInput = 0    -- A/D: -1 = left, 1 = right
-local isBoosting = false
+local isAccelerating = false  -- W key
+local isBraking = false       -- S key
+local steerInput = 0          -- A/D: -1 = left, 1 = right
+local isBoosting = false      -- Shift key
 
 -- Config
 local MAX_HEAT = 100
-local HEAT_PER_BOOST = 15
-local COOLDOWN_RATE = 8
-local OVERHEAT_DURATION = 2
-local BOOST_MULTIPLIER = 1.5
+local HEAT_PER_BOOST = 20
+local COOLDOWN_RATE = 12
+local OVERHEAT_DURATION = 1.5
 
 -- UI Setup
 local function createBikeUI()
@@ -102,10 +101,10 @@ local function createBikeUI()
 	-- Controls hint
 	local controlsLabel = Instance.new("TextLabel")
 	controlsLabel.Name = "ControlsLabel"
-	controlsLabel.Size = UDim2.new(0, 400, 0, 30)
-	controlsLabel.Position = UDim2.new(0.5, -200, 0, 10)
+	controlsLabel.Size = UDim2.new(0, 500, 0, 30)
+	controlsLabel.Position = UDim2.new(0.5, -250, 0, 10)
 	controlsLabel.BackgroundTransparency = 1
-	controlsLabel.Text = "WASD to drive | SHIFT to boost | SPACE to dismount"
+	controlsLabel.Text = "W = Gas | S = Brake | A/D = Steer | SHIFT = Boost | SPACE = Dismount"
 	controlsLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 	controlsLabel.TextScaled = true
 	controlsLabel.Font = Enum.Font.SourceSans
@@ -127,7 +126,6 @@ local function updateUI()
 	local heatBar = bikeUI.HeatFrame.HeatBar
 	heatBar.Size = UDim2.new(currentHeat / MAX_HEAT, 0, 1, 0)
 
-	-- Change heat bar color based on level
 	if isOverheated then
 		heatBar.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
 	elseif currentHeat > 80 then
@@ -139,7 +137,7 @@ local function updateUI()
 	end
 end
 
--- Disable character jumping when on bike
+-- Disable/enable jumping
 local function disableJump()
 	local character = player.Character
 	if character then
@@ -150,7 +148,6 @@ local function disableJump()
 	end
 end
 
--- Enable character jumping when off bike
 local function enableJump()
 	local character = player.Character
 	if character then
@@ -167,7 +164,7 @@ MountBikeEvent.OnClientEvent:Connect(function(bike)
 	isOnBike = true
 	bikeUI.Enabled = true
 	disableJump()
-	print("Mounted bike! Use WASD to drive, SHIFT to boost, SPACE to dismount")
+	print("Mounted! W=Gas, S=Brake, A/D=Steer, SHIFT=Boost")
 end)
 
 -- Handle dismounting
@@ -177,11 +174,12 @@ DismountBikeEvent.OnClientEvent:Connect(function()
 	bikeUI.Enabled = false
 	currentSpeed = 0
 	currentHeat = 0
-	throttleInput = 0
+	isAccelerating = false
+	isBraking = false
 	steerInput = 0
 	isBoosting = false
 	enableJump()
-	print("Dismounted bike!")
+	print("Dismounted!")
 end)
 
 -- Input handling
@@ -190,15 +188,14 @@ local function onInputBegan(input, gameProcessed)
 	if not isOnBike then return end
 
 	if input.KeyCode == Enum.KeyCode.W then
-		throttleInput = 1
+		isAccelerating = true
 	elseif input.KeyCode == Enum.KeyCode.S then
-		throttleInput = -1
+		isBraking = true
 	elseif input.KeyCode == Enum.KeyCode.A then
 		steerInput = -1
 	elseif input.KeyCode == Enum.KeyCode.D then
 		steerInput = 1
 	elseif input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift then
-		-- Boost
 		if not isOverheated then
 			isBoosting = true
 		end
@@ -208,7 +205,7 @@ local function onInputBegan(input, gameProcessed)
 		if character then
 			local humanoid = character:FindFirstChild("Humanoid")
 			if humanoid then
-				humanoid.Jump = true -- This will unseat the player
+				humanoid.Jump = true
 			end
 		end
 	end
@@ -216,9 +213,9 @@ end
 
 local function onInputEnded(input, gameProcessed)
 	if input.KeyCode == Enum.KeyCode.W then
-		if throttleInput > 0 then throttleInput = 0 end
+		isAccelerating = false
 	elseif input.KeyCode == Enum.KeyCode.S then
-		if throttleInput < 0 then throttleInput = 0 end
+		isBraking = false
 	elseif input.KeyCode == Enum.KeyCode.A then
 		if steerInput < 0 then steerInput = 0 end
 	elseif input.KeyCode == Enum.KeyCode.D then
@@ -241,7 +238,7 @@ RunService.Heartbeat:Connect(function(deltaTime)
 			if currentHeat >= MAX_HEAT then
 				isOverheated = true
 				isBoosting = false
-				print("OVERHEATED! Wait to cool down...")
+				print("OVERHEATED!")
 
 				task.delay(OVERHEAT_DURATION, function()
 					isOverheated = false
@@ -249,23 +246,18 @@ RunService.Heartbeat:Connect(function(deltaTime)
 				end)
 			end
 		else
-			-- Cool down when not boosting
 			currentHeat = math.max(0, currentHeat - (COOLDOWN_RATE * deltaTime))
 		end
 
-		-- Calculate effective throttle (with boost)
-		local effectiveThrottle = throttleInput
-		if isBoosting and throttleInput > 0 then
-			effectiveThrottle = throttleInput * BOOST_MULTIPLIER
-		end
+		-- Send input to server: accelerating, braking, boosting, steering
+		BikeInputEvent:FireServer(isAccelerating, isBraking, isBoosting and not isOverheated, steerInput)
 
-		-- Send input to server
-		BikeInputEvent:FireServer(effectiveThrottle, steerInput)
-
-		-- Calculate display speed
+		-- Get current speed for display
 		local body = currentBike:FindFirstChild("Body")
 		if body then
-			currentSpeed = body.AssemblyLinearVelocity.Magnitude
+			local velocity = body.AssemblyLinearVelocity
+			-- Only count horizontal speed
+			currentSpeed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
 		end
 
 		updateUI()
