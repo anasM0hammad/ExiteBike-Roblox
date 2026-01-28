@@ -118,11 +118,11 @@ local function createBikeUI()
 	controlsLabel.Font = Enum.Font.SourceSans
 	controlsLabel.Parent = screenGui
 
-	-- Timer display
+	-- Timer display (top right corner)
 	local timerFrame = Instance.new("Frame")
 	timerFrame.Name = "TimerFrame"
-	timerFrame.Size = UDim2.new(0, 200, 0, 60)
-	timerFrame.Position = UDim2.new(0.5, -100, 0, 50)
+	timerFrame.Size = UDim2.new(0, 150, 0, 45)
+	timerFrame.Position = UDim2.new(1, -170, 0, 20)
 	timerFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 	timerFrame.BorderSizePixel = 0
 	timerFrame.Parent = screenGui
