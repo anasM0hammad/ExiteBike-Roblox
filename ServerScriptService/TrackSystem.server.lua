@@ -1,11 +1,9 @@
 -- TrackSystem.server.lua
 -- ExciteBike-style track with ramps and obstacles
 
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-
 -- Track config
 local TrackConfig = {
-	TrackLength = 500,
+	TrackLength = 2500, -- 5x longer
 	TrackWidth = 50,
 	LaneCount = 4,
 	LaneWidth = 12,
@@ -16,16 +14,24 @@ local function createTrack()
 	local track = Instance.new("Model")
 	track.Name = "ExciteTrack"
 
-	-- Ground
-	local ground = Instance.new("Part")
-	ground.Name = "Ground"
-	ground.Size = Vector3.new(TrackConfig.TrackLength, 2, TrackConfig.TrackWidth)
-	ground.Position = Vector3.new(TrackConfig.TrackLength / 2, -1, 0)
-	ground.Color = Color3.fromRGB(80, 80, 80)
-	ground.Material = Enum.Material.Concrete
-	ground.Anchored = true
-	ground.CanCollide = true
-	ground.Parent = track
+	-- Ground (split into segments for large track)
+	local segmentLength = 500
+	local numSegments = math.ceil(TrackConfig.TrackLength / segmentLength)
+
+	for i = 1, numSegments do
+		local segmentStart = (i - 1) * segmentLength
+		local segmentSize = math.min(segmentLength, TrackConfig.TrackLength - segmentStart)
+
+		local ground = Instance.new("Part")
+		ground.Name = "Ground_" .. i
+		ground.Size = Vector3.new(segmentSize, 2, TrackConfig.TrackWidth)
+		ground.Position = Vector3.new(segmentStart + segmentSize / 2, -1, 0)
+		ground.Color = Color3.fromRGB(80, 80, 80)
+		ground.Material = Enum.Material.Concrete
+		ground.Anchored = true
+		ground.CanCollide = true
+		ground.Parent = track
+	end
 
 	-- Lane markers
 	for i = 0, TrackConfig.LaneCount do
@@ -86,12 +92,13 @@ local function createTrack()
 	return track
 end
 
--- Create a ramp (jump obstacle)
+-- Create a ramp facing the correct direction (+X travel direction)
 local function createRamp(position, size, jumpForce)
 	local ramp = Instance.new("Model")
 	ramp.Name = "Ramp"
 
-	-- Ramp base - wedge shape using a part with rotation
+	-- WedgePart: slope faces -Z by default
+	-- Rotate +90 degrees around Y so slope faces -X (bike coming from -X going +X rides UP)
 	local rampPart = Instance.new("WedgePart")
 	rampPart.Name = "RampSurface"
 	rampPart.Size = size -- (width, height, length)
@@ -99,8 +106,8 @@ local function createRamp(position, size, jumpForce)
 	rampPart.Material = Enum.Material.Wood
 	rampPart.Anchored = true
 	rampPart.CanCollide = true
-	-- Rotate so the slope faces the +X direction (direction of travel)
-	rampPart.CFrame = CFrame.new(position) * CFrame.Angles(0, math.rad(-90), 0)
+	-- Rotate so bike going +X direction rides UP the slope
+	rampPart.CFrame = CFrame.new(position) * CFrame.Angles(0, math.rad(90), 0)
 	rampPart.Parent = ramp
 
 	-- Mark as ramp for jump detection
@@ -111,20 +118,21 @@ local function createRamp(position, size, jumpForce)
 	return ramp
 end
 
--- Create a mud pit (slowdown zone)
-local function createMudPit(position, size)
+-- Create a mud/dirt patch (slowdown zone)
+local function createMudPatch(position, size)
 	local mud = Instance.new("Part")
-	mud.Name = "MudPit"
+	mud.Name = "MudPatch"
 	mud.Size = size
 	mud.Position = position
 	mud.Color = Color3.fromRGB(101, 67, 33)
 	mud.Material = Enum.Material.Mud
 	mud.Anchored = true
-	mud.CanCollide = false -- Don't block, just slow down
-	mud.Transparency = 0.3
+	mud.CanCollide = true
+	mud.Transparency = 0
 
+	-- Mark as mud for slowdown detection
 	mud:SetAttribute("IsMud", true)
-	mud:SetAttribute("SlowdownFactor", 0.5)
+	mud:SetAttribute("SlowdownFactor", 0.4) -- Reduce speed to 40%
 
 	return mud
 end
@@ -138,16 +146,16 @@ local function createBoostPad(position, size)
 	boost.Color = Color3.fromRGB(0, 200, 255)
 	boost.Material = Enum.Material.Neon
 	boost.Anchored = true
-	boost.CanCollide = false
+	boost.CanCollide = true
 	boost.Transparency = 0.3
 
 	boost:SetAttribute("IsBoost", true)
-	boost:SetAttribute("BoostAmount", 30)
+	boost:SetAttribute("BoostAmount", 25)
 
 	return boost
 end
 
--- Create a barrier (small obstacle to avoid)
+-- Create a small barrier
 local function createBarrier(position)
 	local barrier = Instance.new("Part")
 	barrier.Name = "Barrier"
@@ -159,12 +167,11 @@ local function createBarrier(position)
 	barrier.CanCollide = true
 
 	barrier:SetAttribute("IsBarrier", true)
-	barrier:SetAttribute("SlowdownOnHit", 20)
 
 	return barrier
 end
 
--- Populate track with ExciteBike-style obstacles
+-- Populate track with obstacles
 local function populateTrack(track)
 	local obstaclesFolder = Instance.new("Folder")
 	obstaclesFolder.Name = "Obstacles"
@@ -175,99 +182,96 @@ local function populateTrack(track)
 		return -TrackConfig.TrackWidth/2 + (lane - 0.5) * TrackConfig.LaneWidth
 	end
 
-	-- Small ramps (low jumps)
-	local smallRampPositions = {
-		{x = 50, lane = 1},
-		{x = 50, lane = 3},
-		{x = 120, lane = 2},
-		{x = 120, lane = 4},
-		{x = 200, lane = 1},
-		{x = 200, lane = 2},
-		{x = 280, lane = 3},
-		{x = 280, lane = 4},
-		{x = 360, lane = 1},
-		{x = 360, lane = 2},
-		{x = 360, lane = 3},
-		{x = 360, lane = 4},
-	}
+	-- Generate ramp positions across the longer track
+	local smallRampPositions = {}
+	local bigRampPositions = {}
+	local mudPositions = {}
+	local boostPositions = {}
+	local barrierPositions = {}
 
+	-- Distribute obstacles across the 2500 stud track
+	for section = 0, 4 do -- 5 sections
+		local offset = section * 500
+
+		-- Small ramps - every section
+		table.insert(smallRampPositions, {x = offset + 50, lane = 1})
+		table.insert(smallRampPositions, {x = offset + 50, lane = 3})
+		table.insert(smallRampPositions, {x = offset + 120, lane = 2})
+		table.insert(smallRampPositions, {x = offset + 120, lane = 4})
+		table.insert(smallRampPositions, {x = offset + 250, lane = 1})
+		table.insert(smallRampPositions, {x = offset + 250, lane = 2})
+		table.insert(smallRampPositions, {x = offset + 350, lane = 3})
+		table.insert(smallRampPositions, {x = offset + 350, lane = 4})
+		table.insert(smallRampPositions, {x = offset + 450, lane = 2})
+
+		-- Big ramps - fewer per section
+		table.insert(bigRampPositions, {x = offset + 80, lane = 2})
+		table.insert(bigRampPositions, {x = offset + 180, lane = 3})
+		table.insert(bigRampPositions, {x = offset + 300, lane = 1})
+		table.insert(bigRampPositions, {x = offset + 400, lane = 4})
+
+		-- Mud patches - scattered
+		table.insert(mudPositions, {x = offset + 100, lane = 1})
+		table.insert(mudPositions, {x = offset + 100, lane = 4})
+		table.insert(mudPositions, {x = offset + 200, lane = 2})
+		table.insert(mudPositions, {x = offset + 280, lane = 3})
+		table.insert(mudPositions, {x = offset + 380, lane = 1})
+		table.insert(mudPositions, {x = offset + 420, lane = 4})
+		table.insert(mudPositions, {x = offset + 480, lane = 2})
+
+		-- Boost pads
+		table.insert(boostPositions, {x = offset + 70, lane = 4})
+		table.insert(boostPositions, {x = offset + 160, lane = 1})
+		table.insert(boostPositions, {x = offset + 320, lane = 3})
+		table.insert(boostPositions, {x = offset + 460, lane = 2})
+
+		-- Barriers
+		table.insert(barrierPositions, {x = offset + 90, lane = 3})
+		table.insert(barrierPositions, {x = offset + 150, lane = 1})
+		table.insert(barrierPositions, {x = offset + 220, lane = 4})
+		table.insert(barrierPositions, {x = offset + 340, lane = 2})
+		table.insert(barrierPositions, {x = offset + 440, lane = 3})
+	end
+
+	-- Create small ramps (gentle jumps)
 	for _, pos in ipairs(smallRampPositions) do
 		local ramp = createRamp(
-			Vector3.new(pos.x, 0.75, getLaneZ(pos.lane)),
-			Vector3.new(8, 1.5, 10), -- width, height, length
-			35 -- jump force
+			Vector3.new(pos.x, 0.5, getLaneZ(pos.lane)),
+			Vector3.new(10, 1, 8), -- width, height, length (low height)
+			18 -- low jump force for natural feel
 		)
 		ramp.Parent = obstaclesFolder
 	end
 
-	-- Big ramps (high jumps)
-	local bigRampPositions = {
-		{x = 80, lane = 2},
-		{x = 160, lane = 3},
-		{x = 240, lane = 1},
-		{x = 240, lane = 4},
-		{x = 320, lane = 2},
-		{x = 400, lane = 2},
-		{x = 400, lane = 3},
-	}
-
+	-- Create big ramps (higher jumps)
 	for _, pos in ipairs(bigRampPositions) do
 		local ramp = createRamp(
-			Vector3.new(pos.x, 1.25, getLaneZ(pos.lane)),
-			Vector3.new(8, 2.5, 12), -- wider, taller
-			55 -- higher jump force
+			Vector3.new(pos.x, 0.75, getLaneZ(pos.lane)),
+			Vector3.new(10, 1.5, 10), -- slightly taller
+			28 -- moderate jump force
 		)
 		ramp.Parent = obstaclesFolder
 	end
 
-	-- Mud pits
-	local mudPositions = {
-		{x = 100, lane = 1},
-		{x = 100, lane = 4},
-		{x = 180, lane = 2},
-		{x = 260, lane = 3},
-		{x = 340, lane = 1},
-		{x = 420, lane = 4},
-	}
-
+	-- Create mud patches
 	for _, pos in ipairs(mudPositions) do
-		local mud = createMudPit(
-			Vector3.new(pos.x, 0.25, getLaneZ(pos.lane)),
-			Vector3.new(12, 0.5, 10)
+		local mud = createMudPatch(
+			Vector3.new(pos.x, 0.05, getLaneZ(pos.lane)),
+			Vector3.new(15, 0.1, 10)
 		)
 		mud.Parent = obstaclesFolder
 	end
 
-	-- Boost pads
-	local boostPositions = {
-		{x = 70, lane = 4},
-		{x = 150, lane = 1},
-		{x = 220, lane = 3},
-		{x = 300, lane = 2},
-		{x = 380, lane = 4},
-		{x = 450, lane = 1},
-	}
-
+	-- Create boost pads
 	for _, pos in ipairs(boostPositions) do
 		local boost = createBoostPad(
-			Vector3.new(pos.x, 0.25, getLaneZ(pos.lane)),
-			Vector3.new(10, 0.5, 10)
+			Vector3.new(pos.x, 0.05, getLaneZ(pos.lane)),
+			Vector3.new(12, 0.1, 10)
 		)
 		boost.Parent = obstaclesFolder
 	end
 
-	-- Barriers (small obstacles to avoid)
-	local barrierPositions = {
-		{x = 90, lane = 3},
-		{x = 140, lane = 1},
-		{x = 190, lane = 4},
-		{x = 250, lane = 2},
-		{x = 310, lane = 1},
-		{x = 370, lane = 3},
-		{x = 430, lane = 2},
-		{x = 470, lane = 4},
-	}
-
+	-- Create barriers
 	for _, pos in ipairs(barrierPositions) do
 		local barrier = createBarrier(
 			Vector3.new(pos.x, 0.75, getLaneZ(pos.lane))
@@ -275,10 +279,11 @@ local function populateTrack(track)
 		barrier.Parent = obstaclesFolder
 	end
 
-	print("Track populated with obstacles!")
+	print("Track populated!")
+	print("Track length: " .. TrackConfig.TrackLength .. " studs")
 	print("- Small ramps: " .. #smallRampPositions)
 	print("- Big ramps: " .. #bigRampPositions)
-	print("- Mud pits: " .. #mudPositions)
+	print("- Mud patches: " .. #mudPositions)
 	print("- Boost pads: " .. #boostPositions)
 	print("- Barriers: " .. #barrierPositions)
 end

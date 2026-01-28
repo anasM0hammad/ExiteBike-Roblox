@@ -3,7 +3,6 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 
 -- Create RemoteEvents
 local BikeEvents = Instance.new("Folder")
@@ -26,16 +25,20 @@ BikeInputEvent.Parent = BikeEvents
 local PlayerBikes = {}
 local BikeStates = {}
 
--- Bike physics config
+-- Bike physics config (tuned for natural feel)
 local BIKE_CONFIG = {
 	MaxSpeed = 70,
-	BoostMaxSpeed = 100,
-	Acceleration = 40,
-	Deceleration = 15,  -- Natural slowdown
-	BrakeForce = 60,    -- Brake strength
-	TurnSpeed = 2.5,
-	JumpForce = 45,
-	Gravity = 80,
+	BoostMaxSpeed = 95,
+	Acceleration = 35,
+	Deceleration = 12,
+	BrakeForce = 50,
+	TurnSpeed = 2.2,
+	-- Jump physics (reduced for natural feel)
+	BaseJumpMultiplier = 0.6, -- Multiplier applied to ramp's jump force
+	MaxJumpVelocity = 25, -- Cap on vertical velocity
+	Gravity = 60, -- Gravity for falling
+	-- Mud slowdown
+	MudSlowdown = 0.5, -- Speed multiplier when in mud
 }
 
 -- Create bike model
@@ -43,7 +46,6 @@ local function createBike()
 	local bike = Instance.new("Model")
 	bike.Name = "ExciteBike"
 
-	-- Main body
 	local body = Instance.new("Part")
 	body.Name = "Body"
 	body.Size = Vector3.new(3, 1.5, 6)
@@ -52,7 +54,6 @@ local function createBike()
 	body.CanCollide = true
 	body.Parent = bike
 
-	-- Front wheel
 	local frontWheel = Instance.new("Part")
 	frontWheel.Name = "FrontWheel"
 	frontWheel.Shape = Enum.PartType.Cylinder
@@ -62,7 +63,6 @@ local function createBike()
 	frontWheel.CanCollide = true
 	frontWheel.Parent = bike
 
-	-- Back wheel
 	local backWheel = Instance.new("Part")
 	backWheel.Name = "BackWheel"
 	backWheel.Shape = Enum.PartType.Cylinder
@@ -72,7 +72,6 @@ local function createBike()
 	backWheel.CanCollide = true
 	backWheel.Parent = bike
 
-	-- Seat
 	local seat = Instance.new("Seat")
 	seat.Name = "Seat"
 	seat.Size = Vector3.new(2, 0.5, 2)
@@ -83,13 +82,11 @@ local function createBike()
 
 	bike.PrimaryPart = body
 
-	-- Position parts
 	body.CFrame = CFrame.new(0, 2, 0)
 	frontWheel.CFrame = CFrame.new(0, 1.5, -2.5) * CFrame.Angles(0, 0, math.rad(90))
 	backWheel.CFrame = CFrame.new(0, 1.5, 2.5) * CFrame.Angles(0, 0, math.rad(90))
 	seat.CFrame = CFrame.new(0, 3, 0)
 
-	-- Weld parts
 	local function weldTo(part, parent)
 		local weld = Instance.new("WeldConstraint")
 		weld.Part0 = parent
@@ -101,7 +98,6 @@ local function createBike()
 	weldTo(backWheel, body)
 	weldTo(seat, body)
 
-	-- BodyGyro for steering and stability
 	local gyro = Instance.new("BodyGyro")
 	gyro.Name = "StabilityGyro"
 	gyro.MaxTorque = Vector3.new(100000, 100000, 100000)
@@ -109,14 +105,12 @@ local function createBike()
 	gyro.D = 500
 	gyro.Parent = body
 
-	-- BodyVelocity for movement
 	local velocity = Instance.new("BodyVelocity")
 	velocity.Name = "DriveVelocity"
 	velocity.MaxForce = Vector3.new(50000, 50000, 50000)
 	velocity.Velocity = Vector3.new(0, 0, 0)
 	velocity.Parent = body
 
-	-- Proximity prompt
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "MountPrompt"
 	prompt.ActionText = "Ride Bike"
@@ -142,46 +136,75 @@ local function setupBike()
 	local gyro = body:FindFirstChild("StabilityGyro")
 	local driveVelocity = body:FindFirstChild("DriveVelocity")
 
-	-- Initialize bike state
+	-- Bike state
 	local bikeState = {
 		currentSpeed = 0,
 		currentYRotation = spawnRotation,
 		verticalVelocity = 0,
 		isGrounded = true,
-		lastGroundY = 3,
+		isInMud = false,
+		justLaunchedFromRamp = false,
 	}
 	BikeStates[bike] = bikeState
 
 	gyro.CFrame = CFrame.Angles(0, spawnRotation, 0)
 
-	-- Ground detection
-	local function checkGrounded()
+	-- Check what's under the bike
+	local function checkGround()
 		local rayOrigin = body.Position
-		local rayDirection = Vector3.new(0, -3, 0)
+		local rayDirection = Vector3.new(0, -2.5, 0)
 		local rayParams = RaycastParams.new()
 		rayParams.FilterDescendantsInstances = {bike}
 		rayParams.FilterType = Enum.RaycastFilterType.Exclude
 
 		local result = workspace:Raycast(rayOrigin, rayDirection, rayParams)
-		if result then
-			bikeState.isGrounded = true
-			bikeState.lastGroundY = result.Position.Y + 2
 
-			-- Check if we hit a ramp
+		if result then
 			local hitPart = result.Instance
-			if hitPart:GetAttribute("IsRamp") then
-				local rampForce = hitPart:GetAttribute("JumpForce") or BIKE_CONFIG.JumpForce
-				local speedRatio = bikeState.currentSpeed / BIKE_CONFIG.MaxSpeed
-				if speedRatio > 0.3 then
-					bikeState.verticalVelocity = rampForce * speedRatio
-					bikeState.isGrounded = false
-				end
+
+			-- Check if on mud
+			if hitPart:GetAttribute("IsMud") then
+				bikeState.isInMud = true
+			else
+				bikeState.isInMud = false
 			end
 
-			return true, result.Position.Y
+			-- Check if on boost pad
+			if hitPart:GetAttribute("IsBoost") then
+				local boostAmount = hitPart:GetAttribute("BoostAmount") or 20
+				bikeState.currentSpeed = math.min(bikeState.currentSpeed + boostAmount * 0.1, BIKE_CONFIG.BoostMaxSpeed)
+			end
+
+			-- Check if on ramp and moving fast enough
+			if hitPart:GetAttribute("IsRamp") then
+				local rampJumpForce = hitPart:GetAttribute("JumpForce") or 20
+				local speedRatio = bikeState.currentSpeed / BIKE_CONFIG.MaxSpeed
+
+				-- Only jump if going fast enough and not already jumping
+				if speedRatio > 0.25 and bikeState.isGrounded and not bikeState.justLaunchedFromRamp then
+					-- Calculate jump velocity based on speed and ramp force
+					local jumpVel = rampJumpForce * speedRatio * BIKE_CONFIG.BaseJumpMultiplier
+					jumpVel = math.min(jumpVel, BIKE_CONFIG.MaxJumpVelocity)
+					bikeState.verticalVelocity = jumpVel
+					bikeState.isGrounded = false
+					bikeState.justLaunchedFromRamp = true
+				end
+			else
+				bikeState.justLaunchedFromRamp = false
+			end
+
+			-- Grounded
+			if bikeState.verticalVelocity <= 0 then
+				bikeState.isGrounded = true
+				bikeState.verticalVelocity = 0
+			end
+
+			return true
 		else
+			-- In the air
 			bikeState.isGrounded = false
-			return false, nil
+			bikeState.isInMud = false
+			return false
 		end
 	end
 
@@ -238,29 +261,44 @@ local function setupBike()
 		local state = BikeStates[bike]
 		if not state then return end
 
-		local dt = 0.016 -- Approximate delta time
+		local dt = 0.016
 
-		-- Determine max speed
+		-- Check ground state
+		checkGround()
+
+		-- Determine effective max speed
 		local maxSpeed = isBoosting and BIKE_CONFIG.BoostMaxSpeed or BIKE_CONFIG.MaxSpeed
 
-		-- Handle acceleration/braking/deceleration
+		-- Apply mud slowdown
+		if state.isInMud then
+			maxSpeed = maxSpeed * BIKE_CONFIG.MudSlowdown
+		end
+
+		-- Handle acceleration/braking
 		if isAccelerating then
-			-- Accelerate
-			local accel = isBoosting and BIKE_CONFIG.Acceleration * 1.5 or BIKE_CONFIG.Acceleration
+			local accel = isBoosting and BIKE_CONFIG.Acceleration * 1.4 or BIKE_CONFIG.Acceleration
+			-- Slower acceleration in mud
+			if state.isInMud then
+				accel = accel * 0.5
+			end
 			state.currentSpeed = math.min(state.currentSpeed + accel * dt, maxSpeed)
 		elseif isBraking then
-			-- Brake (but don't go negative)
 			state.currentSpeed = math.max(state.currentSpeed - BIKE_CONFIG.BrakeForce * dt, 0)
 		else
-			-- Natural deceleration
-			state.currentSpeed = math.max(state.currentSpeed - BIKE_CONFIG.Deceleration * dt, 0)
+			-- Natural deceleration (faster in mud)
+			local decel = state.isInMud and BIKE_CONFIG.Deceleration * 2 or BIKE_CONFIG.Deceleration
+			state.currentSpeed = math.max(state.currentSpeed - decel * dt, 0)
+		end
+
+		-- Clamp speed if in mud
+		if state.isInMud and state.currentSpeed > maxSpeed then
+			state.currentSpeed = math.max(state.currentSpeed - BIKE_CONFIG.BrakeForce * dt, maxSpeed)
 		end
 
 		-- Steering (only when moving)
-		if state.currentSpeed > 5 then
+		if state.currentSpeed > 3 then
 			local turnAmount = steer * BIKE_CONFIG.TurnSpeed * dt
-			-- Reduce turning at high speeds for stability
-			local speedFactor = 1 - (state.currentSpeed / maxSpeed) * 0.3
+			local speedFactor = 1 - (state.currentSpeed / BIKE_CONFIG.BoostMaxSpeed) * 0.3
 			state.currentYRotation = state.currentYRotation - (turnAmount * speedFactor)
 		end
 
@@ -272,17 +310,9 @@ local function setupBike()
 		local forwardZ = -math.cos(state.currentYRotation)
 		local forwardVector = Vector3.new(forwardX, 0, forwardZ)
 
-		-- Ground check and vertical velocity
-		local grounded, groundY = checkGrounded()
-
-		if not grounded then
-			-- Apply gravity when in air
+		-- Apply gravity when in air
+		if not state.isGrounded then
 			state.verticalVelocity = state.verticalVelocity - BIKE_CONFIG.Gravity * dt
-		else
-			-- On ground
-			if state.verticalVelocity < 0 then
-				state.verticalVelocity = 0
-			end
 		end
 
 		-- Apply velocity
